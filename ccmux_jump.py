@@ -140,6 +140,8 @@ def rows():
     priority = {"waiting": 0, "working": 1, "idle": 2}
     labels = {"waiting": "Waiting", "working": "Working", "idle": "Idle"}
     attention = {"permission": "Approval", "question": "Question", "plan": "Review plan"}
+    # Match ccmux's default status colors: red, peach, and muted gray.
+    colors = {"waiting": "38;2;243;139;168", "working": "38;2;250;179;135", "idle": "38;2;108;112;134"}
     sessions.sort(key=lambda s: (priority.get(s.get("status"), 3), s.get("project", "")))
     result = []
     for s in sessions:
@@ -149,8 +151,9 @@ def rows():
         status = labels.get(s.get("status"), clean(s.get("status")) or "Unknown")
         if s.get("status") == "waiting":
             status = attention.get(s.get("attentionType"), status)
+        status = f"\x1b[{colors.get(s.get('status'), '39')}m[{status}]\x1b[0m"
         branch = f" ({clean(s['gitBranch'])})" if s.get("gitBranch") else ""
-        label = (f"[{status}] {clean(s.get('agentType'))} | {clean(s.get('project'))}{branch}"
+        label = (f"{status} {clean(s.get('agentType'))} | {clean(s.get('project'))}{branch}"
                  f" | {clean(s.get('summary') or s.get('paneTitle'))} | {clean(s.get('cwd'))}")
         result.append(f"{pane}\t{label}")
     return "\n".join(result)
@@ -160,7 +163,8 @@ def picker():
     command = shlex.join([sys.executable, str(Path(__file__).resolve())])
     env = dict(os.environ, FZF_DEFAULT_OPTS="", FZF_DEFAULT_OPTS_FILE="")
     result = subprocess.run([
-        "fzf", "--delimiter", "\t", "--with-nth", "2..", "--no-multi", "--no-sort",
+        "fzf", "--ansi", "--delimiter", "\t", "--with-nth", "2..", "--no-multi", "--no-sort",
+        "--color", "bg:-1,bg+:-1,preview-bg:-1,gutter:-1",
         "--layout=reverse", "--border", "--track", "--id-nth", "1", "--prompt", "Agents> ",
         "--header", "Enter: jump to tab  Esc: close  Ctrl-J/K: select  Ctrl-R: refresh (auto: 3s)",
         "--bind", f"every(3),ctrl-r:reload-sync({command} --list)",
@@ -187,7 +191,7 @@ def main():
         if args.list:
             print(rows())
         elif args.preview:
-            print(tmux("capture-pane", "-p", "-t", valid_pane(args.preview), "-S", "-100"))
+            print(tmux("capture-pane", "-p", "-e", "-t", valid_pane(args.preview), "-S", "-100"))
         else:
             if not args.client_tty:
                 raise RuntimeError("Open the configured tmux popup, or pass --client-tty.")

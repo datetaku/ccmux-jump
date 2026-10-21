@@ -22,6 +22,7 @@ and no WezTerm Lua configuration are required. This is an independent project.
 
 - Lists status, agent, project, branch, task summary, and working directory.
 - Puts agents waiting for input first, with a live tmux output preview.
+- Colors status labels like ccmux (waiting: red, working: peach, idle: gray) and preserves the pane's existing text colors in the preview, with a transparent background.
 - Refreshes the list and preview every three seconds while the picker is open.
 - Activates the WezTerm pane/tab already attached to the selected tmux session.
 - Opens a tab in the source window if that session has no attached WezTerm client.

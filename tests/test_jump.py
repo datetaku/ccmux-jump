@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -124,7 +125,10 @@ class JumpTests(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertTrue(rows[0].startswith("%2\t"))
         self.assertIn("Question", rows[0])
-        self.assertNotIn("\x1b", rows[0])
+        for row in rows:
+            self.assertRegex(row, r"^%\d+\t\x1b\[38;2;\d+;\d+;\d+m\[[^\]]+\]\x1b\[0m ")
+            plain = re.sub(r"\x1b\[[0-9;]*m", "", row)
+            self.assertNotIn("\x1b", plain)
 
 
 class ExecutableTests(unittest.TestCase):

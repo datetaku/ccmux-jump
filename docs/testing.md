@@ -21,6 +21,9 @@ ccmux setup used for normal work. Do not point tests at ongoing agent tasks.
    called A and B. Start a ccmux-visible agent in B.
 2. From A, open the popup. Confirm that searching works, the right-hand preview
    matches B, and both update after three seconds. Esc should close the popup.
+   Check that waiting/working/idle status labels are red/peach/gray, including
+   after a refresh. Colored code or diff output in B should retain its colors
+   in the preview. The list and preview backgrounds should remain transparent.
 3. Open it again and choose B. Check that WezTerm selects B's existing tab, and
    A's tab remains attached to A. Compare `tmux list-clients -F
    '#{client_tty}:#{session_id}'` before and after.
