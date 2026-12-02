@@ -2,6 +2,9 @@ import contextlib
 import io
 import json
 import os
+from pathlib import Path
+import shutil
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -162,3 +165,33 @@ class WindowsRequestTests(unittest.TestCase):
                 jump.navigate_windows(req, self.a, call)
         self.assertEqual(visited, ["B", "A"])
         select.assert_not_called()
+
+
+class WindowsLauncherTests(unittest.TestCase):
+    def test_raw_wsl_command_line_keeps_options_bare_and_quotes_linux_paths(self):
+        powershell = shutil.which("pwsh") or shutil.which("powershell")
+        if powershell is None:
+            self.skipTest("PowerShell is required")
+        # Load the production launcher function without initializing Windows UI Automation.
+        script = r"""
+$ErrorActionPreference = 'Stop'
+$ast = (Get-Command ./windows-terminal.ps1).ScriptBlock.Ast
+$function = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-WslCommandLine'
+}, $false)
+$build = $function.Body.GetScriptBlock()
+& $build 'ArchLinux' '' '.local/bin/ccmux-jump'
+& $build 'ArchLinux' 'example-user' '/tmp/ccmux jump/"test"\'
+"""
+        result = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-Command", script],
+                                cwd=Path(__file__).resolve().parents[1], text=True, capture_output=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        expected = []
+        for user, path in (("", ".local/bin/ccmux-jump"), ("example-user", '/tmp/ccmux jump/"test"\\')):
+            args = ["--distribution", "ArchLinux"]
+            if user:
+                args += ["--user", user]
+            args += ["--cd", "~", "--exec", "/usr/bin/env", "python3", path, "--windows-terminal-host"]
+            expected.append(subprocess.list2cmdline(args))
+        self.assertEqual(result.stdout.splitlines(), expected)
