@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import socket as net
 import subprocess
 import sys
@@ -40,7 +41,6 @@ def prepare(root, socket):
         data.write_text(json.dumps(rows))
         fixture = root / "ccmux"
         fixture.write_text('#!/bin/sh\n[ "$#" = 2 ] && [ "$1" = show ] && [ "$2" = --json ] || exit 2\n'
-                           + "printf x >> " + shlex.quote(str(root / "list-calls")) + "\n"
                            + "exec /bin/cat " + shlex.quote(str(data)) + "\n")
         fixture.chmod(0o700)
         jump.tmux("set-option", "-g", "default-shell", "/bin/sh")
@@ -146,24 +146,24 @@ def main():
         return True
     if action == "exercise-picker":
         tty, session, pane = args
-        count = root / "list-calls"
-        initial = count.stat().st_size if count.exists() else 0
-        # The binding can keep this sender waiting until the popup closes.
-        keys = ["tmux", "-S", jump.socket_path(), "send-keys", "-K", "-c", tty]
-        with subprocess.Popen([*keys, "C-b", "e"]) as opener:
+        fzf = shutil.which("fzf")
+        if not fzf:
+            raise RuntimeError("fzf was not found for the picker trial.")
+        shim = root / "fzf"
+        with tempfile.TemporaryDirectory(dir=root) as temp:
+            loaded = shlex.quote(str(Path(temp) / "loaded"))
+            # Append to the real load binding. Trigger Enter inside fzf once its reload has finished.
+            bind = f"load:+transform:if test -f {loaded}; then echo 'trigger(enter)'; else : >{loaded}; fi"
+            shim.write_text("#!/bin/sh\nexec " + shlex.quote(fzf) + ' "$@" --bind ' + shlex.quote(bind) + "\n")
+            shim.chmod(0o700)
             try:
-                # The second listing comes from fzf's own refresh.
-                if not jump.wait_until(lambda: count.exists() and count.stat().st_size >= initial + 2, 15):
-                    raise RuntimeError("The normal tmux binding did not open and refresh the picker.")
-                jump.run(*keys, "Enter")
-                if opener.wait(timeout=20):
-                    raise RuntimeError("The tmux binding exited with an error.")
+                subprocess.run(["tmux", "-S", jump.socket_path(), "send-keys", "-K", "-c", tty, "C-b", "e"],
+                               check=True, timeout=30)
+                if not jump.wait_until(lambda: jump.tmux("display-message", "-p", "-t", session + ":",
+                                                         "#{pane_id}") == pane, 20):
+                    raise RuntimeError("The picker did not select B's agent pane.")
             finally:
-                if opener.poll() is None:
-                    opener.terminate()
-        if not jump.wait_until(lambda: jump.tmux("display-message", "-p", "-t", session + ":",
-                                                "#{pane_id}") == pane, 20):
-            raise RuntimeError("The picker did not select B's agent pane.")
+                shim.unlink()
         return True
     if action == "request":
         return request(root, *args)

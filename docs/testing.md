@@ -11,7 +11,8 @@ python3 -m unittest discover -s tests -v
 These tests mock command execution; they do not connect to a tmux server or
 activate terminal tabs. They cover client selection, session preservation,
 opening a new tab, Windows Terminal focus verification and stale tab IDs, WezTerm pane lookup,
-executable discovery, and list formatting.
+executable discovery, and list formatting. When PowerShell is on `PATH`, they also check the raw
+WSL launcher arguments, including a Linux script path with spaces.
 
 ## WezTerm/WSL smoke test
 
@@ -62,5 +63,5 @@ The trial opens ordinary WSL tabs A and B with the same title and leaves C detac
    & $local -Distro $distro -User $user -Repo $repo
    ```
 
-2. Keep the newly opened window in front. The trial opens C, returns to A, reuses C and then sends the normal **Ctrl+B → e** binding to the private A client. After the real fzf list refreshes, it presses Enter to select B.
+2. Keep the newly opened window in front. The trial opens C, returns to A, reuses C and then sends the normal **Ctrl+B → e** binding to the private A client. After the real fzf list refreshes, the trial triggers its Enter binding to select B.
 3. B should display `B - selected agent`. The launching PowerShell prints `PASS` and the WSL path to a receipt containing `prefix-e opened-C reused-C selected-B preserved-A`. You can then close the test window.

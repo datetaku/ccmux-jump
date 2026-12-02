@@ -114,32 +114,46 @@ function Invoke-TabCommand($request) {
     }
 }
 
-# Use WSL stdin/stdout, leaving both the picker and its dependencies on the Linux filesystem.
-$arguments = @('--distribution', $Distro)
-if ($User) { $arguments += @('--user', $User) }
-$arguments += @('--cd', '~', '--exec', '/usr/bin/env', 'python3', $JumpPath, '--windows-terminal-host')
+function Get-WslCommandLine {
+    param([string]$Distro, [string]$User, [string]$JumpPath)
+    $arguments = @('--distribution', $Distro)
+    if ($User) { $arguments += @('--user', $User) }
+    $arguments += @('--cd', '~', '--exec', '/usr/bin/env', 'python3', $JumpPath, '--windows-terminal-host')
+
+    # wsl.exe compares its switches against the raw command line. Quote only arguments that need it.
+    ($arguments | ForEach-Object {
+        if ($_.Length -gt 0 -and $_ -notmatch '[\s"]') { $_ }
+        else { '"' + (($_ -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"' }
+    }) -join ' '
+}
+
+# Windows PowerShell 5.1 has ProcessStartInfo.Arguments but no ArgumentList.
 $info = [Diagnostics.ProcessStartInfo]::new()
 $info.FileName = 'wsl.exe'
-# Windows PowerShell 5.1 has ProcessStartInfo.Arguments but no ArgumentList.
-$info.Arguments = ($arguments | ForEach-Object { '"' + (($_ -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"' }) -join ' '
+$info.Arguments = Get-WslCommandLine $Distro $User $JumpPath
 $info.UseShellExecute = $false
 $info.CreateNoWindow = $true
 $info.RedirectStandardInput = $true
 $info.RedirectStandardOutput = $true
+$info.RedirectStandardError = $true
 $utf8 = [Text.UTF8Encoding]::new($false)
 $info.StandardOutputEncoding = $utf8
+$info.StandardErrorEncoding = $utf8
 $bridge = [Diagnostics.Process]::Start($info)
+$stderr = $bridge.StandardError.ReadToEndAsync()
 $writer = [IO.StreamWriter]::new($bridge.StandardInput.BaseStream, $utf8)
 $writer.AutoFlush = $true
 try {
-    Write-Host "ccmux-jump is listening for $Distro. Leave this PowerShell open while using the tmux picker."
+    Write-Host "Starting the ccmux-jump helper for $Distro. Leave this PowerShell open while using the tmux picker."
     while ($null -ne ($line = $bridge.StandardOutput.ReadLine())) {
         try { $reply = Invoke-TabCommand ($line | ConvertFrom-Json) }
         catch { $reply = @{ error = $_.Exception.Message } }
         $writer.WriteLine((ConvertTo-Json -InputObject $reply -Compress -Depth 4))
     }
     $bridge.WaitForExit()
-    if ($bridge.ExitCode -ne 0) { throw "The WSL helper exited with code $($bridge.ExitCode)." }
+    if ($bridge.ExitCode -ne 0) {
+        throw ("The WSL helper exited with code {0}. {1}" -f $bridge.ExitCode, $stderr.Result.Trim()).TrimEnd()
+    }
 } finally {
     $writer.Close()
     $bridge.Dispose()
