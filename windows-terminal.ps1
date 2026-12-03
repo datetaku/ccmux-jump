@@ -1,7 +1,17 @@
 param(
     [Parameter(Mandatory)][string]$Distro,
     [string]$User,
-    [string]$JumpPath = '.local/bin/ccmux-jump'
+    [string]$JumpPath = '.local/bin/ccmux-jump',
+    [ValidateNotNullOrEmpty()]
+    [ValidateScript({
+        if ($_ -ne $_.Trim() -or $_ -match '^(new|last|\+?0+)$' -or
+            $_.StartsWith('-') -or $_ -match '[;"\x00-\x1f]') {
+            throw 'Specify an existing Windows Terminal window name or positive ID for -TargetWindow.'
+        }
+        $true
+    })]
+    [string]$TargetWindow,
+    [IntPtr]$TargetWindowHandle = [IntPtr]::Zero
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName @('UIAutomationClient', 'UIAutomationTypes')
@@ -31,6 +41,16 @@ function Get-ForegroundHandle {
     return [IntPtr]::Zero
 }
 
+function Get-TerminalRoot([IntPtr]$handle) {
+    if ($handle -eq [IntPtr]::Zero) { throw 'No foreground Windows Terminal window.' }
+    $root = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
+    $processName = (Get-Process -Id $root.Current.ProcessId).ProcessName
+    if ($processName -notin @('WindowsTerminal', 'WindowsTerminalPreview')) {
+        throw 'The window must belong to Windows Terminal.'
+    }
+    return $root
+}
+
 function Assert-Foreground($phase) {
     $actual = Get-ForegroundHandle
     if ($actual -ne $script:windowHandle) {
@@ -55,12 +75,7 @@ function Get-Active($tabs) {
 function Invoke-TabCommand($request) {
     if ($request.op -eq 'begin') {
         $handle = Get-ForegroundHandle
-        if ($handle -eq [IntPtr]::Zero) { throw 'No foreground Windows Terminal window.' }
-        $root = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
-        $processName = (Get-Process -Id $root.Current.ProcessId).ProcessName
-        if ($processName -notin @('WindowsTerminal', 'WindowsTerminalPreview')) {
-            throw 'Open the picker in the foreground Windows Terminal window.'
-        }
+        $root = Get-TerminalRoot $handle
         if ($handle -ne $script:windowHandle) { $bindings.Clear() }
         $script:windowHandle = $handle
         $script:window = $root
@@ -104,6 +119,12 @@ function Invoke-TabCommand($request) {
             return @{}
         }
         'open' {
+            if (!$TargetWindow) {
+                throw 'To open a new tab, start the helper in the source window with -TargetWindow and its Windows Terminal name or positive ID.'
+            }
+            if ($script:windowHandle -ne $script:TargetWindowHandle) {
+                throw "This picker is outside the window registered for -TargetWindow '$TargetWindow'. Open the picker in that window."
+            }
             $argv = @($request.attach)
             if ($argv.Count -ne 12 -or $argv[0] -ne 'wsl.exe' -or $argv[1] -ne '--distribution' -or
                 $argv[2] -ne $Distro -or $argv[3] -ne '--user' -or ($User -and $argv[4] -ne $User) -or
@@ -113,7 +134,7 @@ function Invoke-TabCommand($request) {
             $old = @($tabs | ForEach-Object { $_.Key })
             # wt reserves semicolons as command delimiters even inside a command argument.
             $wslArgs = @($argv | ForEach-Object { $_.Replace(';', '\;') })
-            $info = New-ProcessStartInfo 'wt.exe' (@('-w', '0', 'new-tab') + $wslArgs)
+            $info = New-ProcessStartInfo 'wt.exe' (@('-w', $TargetWindow, 'new-tab') + $wslArgs)
             Assert-Foreground 'before launching wt.exe'
             $launcher = [Diagnostics.Process]::Start($info)
             try {
@@ -135,8 +156,8 @@ function Invoke-TabCommand($request) {
                     }
                     Start-Sleep -Milliseconds 75
                 } while ($timer.Elapsed.TotalSeconds -lt 5)
-                Assert-Foreground 'after requesting a new tab'
-                throw 'Could not confirm one new selected tab in the source window after launching wt.exe.'
+                Assert-Foreground "after requesting a new tab in '$TargetWindow'"
+                throw "Could not confirm one new selected tab in '$TargetWindow' after launching wt.exe."
             } finally {
                 $launcher.Dispose()
             }
@@ -166,6 +187,27 @@ function Get-WslStartInfo([string]$Distro, [string]$User, [string]$JumpPath) {
     New-ProcessStartInfo 'wsl.exe' $arguments
 }
 
+if ($TargetWindow) {
+    if ($TargetWindowHandle -eq [IntPtr]::Zero) {
+        if (-not ('CcmuxJump.ConsoleWindow' -as [type])) {
+            Add-Type -Namespace CcmuxJump -Name ConsoleWindow -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll")]
+private static extern System.IntPtr GetConsoleWindow();
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+private static extern System.IntPtr GetAncestor(System.IntPtr hwnd, uint flags);
+public static System.IntPtr GetOwner() {
+    // GA_ROOTOWNER follows the console's owner chain to its hosting terminal.
+    return GetAncestor(GetConsoleWindow(), 3);
+}
+'@
+        }
+        $TargetWindowHandle = [CcmuxJump.ConsoleWindow]::GetOwner()
+        if ($TargetWindowHandle -eq [IntPtr]::Zero) { throw 'Start the helper in a PowerShell tab of the specified Windows Terminal window.' }
+    }
+    $null = Get-TerminalRoot $TargetWindowHandle
+} elseif ($TargetWindowHandle -ne [IntPtr]::Zero) {
+    throw '-TargetWindowHandle requires the matching Windows Terminal name or ID in -TargetWindow.'
+}
 $info = Get-WslStartInfo $Distro $User $JumpPath
 $info.RedirectStandardInput = $true
 $info.RedirectStandardOutput = $true

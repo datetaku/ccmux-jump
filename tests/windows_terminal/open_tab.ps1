@@ -9,6 +9,7 @@ public static System.IntPtr GetForegroundWindow() {
 }
 '@
 $script:windowHandle = [IntPtr]16
+$script:targetWindowHandle = [IntPtr]16
 $script:expected = 'A'
 $Distro = 'ArchLinux'
 $User = 'example-user'
@@ -28,8 +29,14 @@ function wt.exe { throw 'The helper invoked wt.exe through the PowerShell consol
 $buildInfo = (Get-Command New-ProcessStartInfo).ScriptBlock
 function New-ProcessStartInfo($fileName, [string[]]$arguments) {
     $info = & $buildInfo $fileName $arguments
+    # The last-used window is the controller. The name and positive ID both address the source.
+    $windows = @{ '0' = 32; 'ccmux test' = 16; '7' = 16 }
+    if ($windows[$arguments[1]] -ne $script:windowHandle.ToInt64()) {
+        throw "wt.exe would open C outside the source window (selector '$($arguments[1])')."
+    }
+    $selector = if ($TargetWindow -eq '7') { '7' } else { '"ccmux test"' }
     if ($info.FileName -ne 'wt.exe' -or $info.UseShellExecute -or !$info.CreateNoWindow -or
-        $info.Arguments -cne '-w 0 new-tab wsl.exe --distribution ArchLinux --user example-user --exec /usr/bin/tmux -S "/tmp/a b\;c" attach-session -t $2') {
+        $info.Arguments -cne ('-w ' + $selector + ' new-tab wsl.exe --distribution ArchLinux --user example-user --exec /usr/bin/tmux -S "/tmp/a b\;c" attach-session -t $2')) {
         throw 'Unexpected wt.exe launch options.'
     }
     $script:launched = $true
@@ -40,7 +47,8 @@ function New-ProcessStartInfo($fileName, [string[]]$arguments) {
     & $buildInfo (Get-Process -Id $PID).Path @('-NoProfile', '-NonInteractive', '-Command', 'exit 0')
 }
 
-foreach ($afterLaunch in 16, 32) {
+foreach ($case in @('ccmux test', 16), @('7', 16), @('ccmux test', 32)) {
+    $TargetWindow, $afterLaunch = $case
     [CcmuxJump.Desktop]::First = 16
     [CcmuxJump.Desktop]::Next = 16
     [CcmuxJump.Desktop]::Last = 16
@@ -56,4 +64,20 @@ foreach ($afterLaunch in 16, 32) {
             'refused other window'
         }
     }
+}
+
+[CcmuxJump.Desktop]::First = 16
+[CcmuxJump.Desktop]::Next = 16
+[CcmuxJump.Desktop]::Last = 16
+$script:launched = $false
+foreach ($case in @('', 0), @('ccmux test', 32)) {
+    $TargetWindow = $case[0]
+    $script:targetWindowHandle = [IntPtr]$case[1]
+    try { $null = Invoke-TabCommand $request }
+    catch {
+        if ($script:launched -or $_.Exception.Message -notlike '*-TargetWindow*') { throw }
+        'refused before launch'
+        continue
+    }
+    throw 'Opened a tab without a matching source window registration.'
 }

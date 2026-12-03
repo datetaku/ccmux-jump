@@ -233,6 +233,21 @@ if ($script:expected -ne 'B') { throw 'Did not confirm B after activation.' }
         self.assertIn("before select", lines[0])
         self.assertIn("0x20", lines[0])
 
-    def test_open_confirms_the_new_tab_only_in_the_original_foreground_window(self):
+    def test_open_addresses_the_registered_window_and_confirms_the_new_tab_there(self):
         lines = self.run_helper(". ./tests/windows_terminal/open_tab.ps1")
-        self.assertEqual(lines, ["C", "refused other window"])
+        self.assertEqual(lines, ["C", "C", "refused other window", "refused before launch", "refused before launch"])
+
+    def test_window_selectors_that_can_open_another_window_are_rejected(self):
+        lines = self.run_helper(r"""
+$bind = [scriptblock]::Create($ast.ParamBlock.Extent.Text + [Environment]::NewLine + '$TargetWindow')
+foreach ($target in '0', '00', '+0', '-1', 'new', 'LAST', ' ', 'ccmux;new-tab') {
+    try { & $bind -Distro ArchLinux -TargetWindow $target }
+    catch {
+        if ($_.FullyQualifiedErrorId -notlike 'ParameterArgumentValidationError*') { throw }
+        'rejected'
+    }
+}
+& $bind -Distro ArchLinux -TargetWindow 'ccmux work'
+& $bind -Distro ArchLinux -TargetWindow '7'
+""")
+        self.assertEqual(lines, ["rejected"] * 8 + ["ccmux work", "7"])

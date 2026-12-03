@@ -82,7 +82,7 @@ tmux source-file ~/.tmux.conf
 
 キー設定は上と共通です。`~/.tmux.conf` に `set -s focus-events on` を追加して再読み込みし、開いている Windows Terminal の tmux クライアントを接続し直します。これで tmux がタブのフォーカス変更を受け取れます。端末の種類は一覧を開いた接続から自動判別します。
 
-**Windows 側の PowerShell** で、ディストリビューション名、Linux ユーザー名、WSL 内のリポジトリの場所を合わせて実行します。
+**Windows 側の PowerShell** で、ディストリビューション名、Linux ユーザー名、WSL 内のリポジトリの場所を合わせて実行します。この例では `ccmux` という名前の Windows Terminal ウィンドウで補助スクリプトが起動します。作業用の WSL タブもそのウィンドウで開きます。
 
 ```powershell
 $distro = 'ArchLinux'
@@ -92,10 +92,13 @@ $src = "\\wsl.localhost\$distro" + $repo.Replace('/', '\') + '\windows-terminal.
 $helper = Join-Path $env:LOCALAPPDATA 'ccmux-jump\windows-terminal.ps1'
 New-Item -ItemType Directory -Force -Path (Split-Path $helper) | Out-Null
 Copy-Item -LiteralPath $src -Destination $helper -ErrorAction Stop
-& $helper -Distro $distro -User $user
+$target = 'ccmux'
+wt.exe -w $target new-tab powershell.exe -NoProfile -File $helper -Distro $distro -User $user -TargetWindow $target
 ```
 
-利用中はこの PowerShell を開いておきます。次回は同じ `-Distro` と `-User` でコピー済みのスクリプトを起動します。PowerShell を閉じると終了します。更新時はコピーして起動し直してください。Windows から WSL に通信路を開き、Python・tmux・fzf・エージェント一覧は WSL 内で動かします。
+すでに作業中のウィンドウを使う場合は、コマンドパレットの「ウィンドウを識別」で番号を確認します。そのウィンドウの PowerShell タブで `& $helper -Distro $distro -User $user -TargetWindow 3` の `3` を表示された番号に置き換えて実行します。開いているタブへの移動だけを使う場合は `-TargetWindow` を省略できます。
+
+利用中は補助スクリプトのタブを開いておきます。登録したウィンドウの名前を変えた場合や開き直した場合は、現在の名前か番号でスクリプトを起動し直してください。更新時はファイルをコピーし直します。Windows から WSL に通信路を開き、Python・tmux・fzf・エージェント一覧は WSL 内で動かします。
 
 ## 操作
 
@@ -125,7 +128,7 @@ Copy-Item -LiteralPath $src -Destination $helper -ErrorAction Stop
 対象の tmux window/pane を選択し、WezTerm CLI でタブを移動します。
 移動元の接続先を変更する `switch-client` や `detach-client` は使いません。
 
-**Windows Terminal** では、前面のウィンドウのタブを選び、どの tmux 接続がフォーカスを受け取ったかを照合します。初めて移動する際は、探している間ほかのタブが一瞬見えることがあります。次回からは記録したタブを先に確認し、並べ替え後も接続先を照合します。タブ名はそのままです。対象への接続がなければ新しいタブで WSL を開き、接続を確認してからペインを選択します。
+**Windows Terminal** では、前面のウィンドウのタブを選び、どの tmux 接続がフォーカスを受け取ったかを照合します。初めて移動する際は、探している間ほかのタブが一瞬見えることがあります。次回からは記録したタブを先に確認し、並べ替え後も接続先を照合します。タブ名はそのままです。未接続のセッションに移動するには、`-TargetWindow` で登録したウィンドウで一覧を開きます。補助スクリプトがそのウィンドウに WSL タブを作成し、接続を確認してからペインを選択します。
 
 - Windows の WezTerm または Windows Terminal から直接接続したローカル WSL の tmux を対象とします。Windows Terminal は同一の前面ウィンドウ内で、1タブにつき端末ペイン1つを使います。別ウィンドウにだけ接続済みの対象がある場合はエラーを表示します。
   Linux/macOS のネイティブ端末、SSH、入れ子の tmux、異なる WSL ディストリビューション間の移動は対象外です。
