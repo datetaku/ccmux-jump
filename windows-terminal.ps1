@@ -20,14 +20,26 @@ $window = $null
 $windowHandle = [IntPtr]::Zero
 $expected = $null
 
-function Assert-Foreground {
-    if ([CcmuxJump.Desktop]::GetForegroundWindow() -ne $script:windowHandle) {
-        throw 'The foreground window changed. Reopen the picker in the source tab.'
+function Get-ForegroundHandle {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $handle = [CcmuxJump.Desktop]::GetForegroundWindow()
+        if ($handle -ne [IntPtr]::Zero) { return $handle }
+        # Windows can briefly report no foreground window during activation.
+        Start-Sleep -Milliseconds 35
+    } while ($timer.ElapsedMilliseconds -lt 600)
+    return [IntPtr]::Zero
+}
+
+function Assert-Foreground($phase) {
+    $actual = Get-ForegroundHandle
+    if ($actual -ne $script:windowHandle) {
+        throw ('The foreground window changed {0} (source 0x{1:X}, foreground 0x{2:X}). Reopen the picker in the source tab.' -f
+            $phase, $script:windowHandle.ToInt64(), $actual.ToInt64())
     }
 }
 
 function Get-Tabs {
-    Assert-Foreground
     $items = $script:window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $tabCondition)
     foreach ($item in $items) {
         [pscustomobject]@{ Key = $item.GetRuntimeId() -join '.'; Pattern = $item.GetCurrentPattern($selection) }
@@ -42,7 +54,7 @@ function Get-Active($tabs) {
 
 function Invoke-TabCommand($request) {
     if ($request.op -eq 'begin') {
-        $handle = [CcmuxJump.Desktop]::GetForegroundWindow()
+        $handle = Get-ForegroundHandle
         if ($handle -eq [IntPtr]::Zero) { throw 'No foreground Windows Terminal window.' }
         $root = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
         $processName = (Get-Process -Id $root.Current.ProcessId).ProcessName
@@ -52,6 +64,7 @@ function Invoke-TabCommand($request) {
         if ($handle -ne $script:windowHandle) { $bindings.Clear() }
         $script:windowHandle = $handle
         $script:window = $root
+        Assert-Foreground 'while identifying the source tab'
         $tabs = @(Get-Tabs)
         $script:expected = Get-Active $tabs
         $keys = @($tabs | ForEach-Object { $_.Key })
@@ -62,6 +75,7 @@ function Invoke-TabCommand($request) {
         return @{ active = $script:expected; tabs = $keys; hint = $hint }
     }
 
+    Assert-Foreground "before $($request.op)"
     $tabs = @(Get-Tabs)
     if ((Get-Active $tabs) -ne $script:expected) { throw 'The selected tab changed during the jump.' }
     switch ($request.op) {
@@ -69,12 +83,15 @@ function Invoke-TabCommand($request) {
             $tab = @($tabs | Where-Object { $_.Key -eq $request.tab })
             if ($tab.Count -ne 1) { throw 'The requested tab no longer exists.' }
             if ($request.tab -ne $script:expected) {
+                Assert-Foreground 'before selecting a tab'
                 $tab[0].Pattern.Select()
                 $timer = [Diagnostics.Stopwatch]::StartNew()
-                while (!$tab[0].Pattern.Current.IsSelected -and $timer.Elapsed.TotalSeconds -lt 2) {
+                while ((!$tab[0].Pattern.Current.IsSelected -or
+                        [CcmuxJump.Desktop]::GetForegroundWindow() -ne $script:windowHandle) -and
+                       $timer.Elapsed.TotalSeconds -lt 2) {
                     Start-Sleep -Milliseconds 35
                 }
-                Assert-Foreground
+                Assert-Foreground 'after selecting a tab'
                 if (!$tab[0].Pattern.Current.IsSelected) { throw 'Windows Terminal did not select the tab.' }
                 $script:expected = $request.tab
             }
@@ -82,6 +99,7 @@ function Invoke-TabCommand($request) {
         }
         'verify' {
             if ($request.tab -ne $script:expected) { throw 'The destination has lost focus.' }
+            Assert-Foreground 'while confirming the destination tab'
             $bindings[$request.target] = $request.tab
             return @{}
         }
@@ -94,45 +112,61 @@ function Invoke-TabCommand($request) {
                 $argv[11] -notmatch '^\$[0-9]+$') { throw 'Invalid WSL tmux attachment request.' }
             $old = @($tabs | ForEach-Object { $_.Key })
             # wt reserves semicolons as command delimiters even inside a command argument.
-            $wslArgs = @($argv[1..11] | ForEach-Object { $_.Replace(';', '\;') })
-            Assert-Foreground
-            & wt.exe -w 0 new-tab wsl.exe @wslArgs | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw 'wt.exe could not open a new tab.' }
-            $timer = [Diagnostics.Stopwatch]::StartNew()
-            do {
-                $now = @(Get-Tabs)
-                $added = @($now | Where-Object { $_.Key -notin $old })
-                if ($now.Count -eq $old.Count + 1 -and $added.Count -eq 1 -and $added[0].Pattern.Current.IsSelected) {
-                    $script:expected = $added[0].Key
-                    return @{ tab = $script:expected }
-                }
-                Start-Sleep -Milliseconds 75
-            } while ($timer.Elapsed.TotalSeconds -lt 5)
-            throw 'Could not confirm the new tab in the source window.'
+            $wslArgs = @($argv | ForEach-Object { $_.Replace(';', '\;') })
+            $info = New-ProcessStartInfo 'wt.exe' (@('-w', '0', 'new-tab') + $wslArgs)
+            Assert-Foreground 'before launching wt.exe'
+            $launcher = [Diagnostics.Process]::Start($info)
+            try {
+                $timer = [Diagnostics.Stopwatch]::StartNew()
+                do {
+                    if ($launcher.HasExited -and $launcher.ExitCode -ne 0) {
+                        throw "wt.exe could not open a new tab (exit $($launcher.ExitCode))."
+                    }
+                    # During activation, only observe tabs in the captured window when it is in front.
+                    if ([CcmuxJump.Desktop]::GetForegroundWindow() -eq $script:windowHandle) {
+                        $now = @(Get-Tabs)
+                        $added = @($now | Where-Object { $_.Key -notin $old })
+                        if ($now.Count -eq $old.Count + 1 -and $added.Count -eq 1 -and
+                            $added[0].Pattern.Current.IsSelected -and
+                            [CcmuxJump.Desktop]::GetForegroundWindow() -eq $script:windowHandle) {
+                            $script:expected = $added[0].Key
+                            return @{ tab = $script:expected }
+                        }
+                    }
+                    Start-Sleep -Milliseconds 75
+                } while ($timer.Elapsed.TotalSeconds -lt 5)
+                Assert-Foreground 'after requesting a new tab'
+                throw 'Could not confirm one new selected tab in the source window after launching wt.exe.'
+            } finally {
+                $launcher.Dispose()
+            }
         }
         default { throw 'Unknown Windows Terminal operation.' }
     }
 }
 
-function Get-WslCommandLine {
-    param([string]$Distro, [string]$User, [string]$JumpPath)
-    $arguments = @('--distribution', $Distro)
-    if ($User) { $arguments += @('--user', $User) }
-    $arguments += @('--cd', '~', '--exec', '/usr/bin/env', 'python3', $JumpPath, '--windows-terminal-host')
-
+function New-ProcessStartInfo([string]$fileName, [string[]]$arguments) {
+    $info = [Diagnostics.ProcessStartInfo]::new()
+    $info.FileName = $fileName
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    # Windows PowerShell 5.1 has ProcessStartInfo.Arguments but no ArgumentList.
     # wsl.exe compares its switches against the raw command line. Quote only arguments that need it.
-    ($arguments | ForEach-Object {
+    $info.Arguments = ($arguments | ForEach-Object {
         if ($_.Length -gt 0 -and $_ -notmatch '[\s"]') { $_ }
         else { '"' + (($_ -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"' }
     }) -join ' '
+    return $info
 }
 
-# Windows PowerShell 5.1 has ProcessStartInfo.Arguments but no ArgumentList.
-$info = [Diagnostics.ProcessStartInfo]::new()
-$info.FileName = 'wsl.exe'
-$info.Arguments = Get-WslCommandLine $Distro $User $JumpPath
-$info.UseShellExecute = $false
-$info.CreateNoWindow = $true
+function Get-WslStartInfo([string]$Distro, [string]$User, [string]$JumpPath) {
+    $arguments = @('--distribution', $Distro)
+    if ($User) { $arguments += @('--user', $User) }
+    $arguments += @('--cd', '~', '--exec', '/usr/bin/env', 'python3', $JumpPath, '--windows-terminal-host')
+    New-ProcessStartInfo 'wsl.exe' $arguments
+}
+
+$info = Get-WslStartInfo $Distro $User $JumpPath
 $info.RedirectStandardInput = $true
 $info.RedirectStandardOutput = $true
 $info.RedirectStandardError = $true

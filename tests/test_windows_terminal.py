@@ -168,25 +168,30 @@ class WindowsRequestTests(unittest.TestCase):
 
 
 class WindowsLauncherTests(unittest.TestCase):
-    def test_raw_wsl_command_line_keeps_options_bare_and_quotes_linux_paths(self):
+    def run_helper(self, script):
         powershell = shutil.which("pwsh") or shutil.which("powershell")
         if powershell is None:
             self.skipTest("PowerShell is required")
-        # Load the production launcher function without initializing Windows UI Automation.
-        script = r"""
+        preamble = r"""
 $ErrorActionPreference = 'Stop'
 $ast = (Get-Command ./windows-terminal.ps1).ScriptBlock.Ast
-$function = $ast.Find({
+foreach ($function in $ast.FindAll({
     param($node)
-    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-WslCommandLine'
-}, $false)
-$build = $function.Body.GetScriptBlock()
-& $build 'ArchLinux' '' '.local/bin/ccmux-jump'
-& $build 'ArchLinux' 'example-user' '/tmp/ccmux jump/"test"\'
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst]
+}, $false)) {
+    . ([scriptblock]::Create($function.Extent.Text))
+}
 """
-        result = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-Command", script],
+        result = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-Command", preamble + script],
                                 cwd=Path(__file__).resolve().parents[1], text=True, capture_output=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.splitlines()
+
+    def test_raw_wsl_command_line_keeps_options_bare_and_quotes_linux_paths(self):
+        lines = self.run_helper(r"""
+(Get-WslStartInfo 'ArchLinux' '' '.local/bin/ccmux-jump').Arguments
+(Get-WslStartInfo 'ArchLinux' 'example-user' '/tmp/ccmux jump/"test"\').Arguments
+""")
         expected = []
         for user, path in (("", ".local/bin/ccmux-jump"), ("example-user", '/tmp/ccmux jump/"test"\\')):
             args = ["--distribution", "ArchLinux"]
@@ -194,4 +199,40 @@ $build = $function.Body.GetScriptBlock()
                 args += ["--user", user]
             args += ["--cd", "~", "--exec", "/usr/bin/env", "python3", path, "--windows-terminal-host"]
             expected.append(subprocess.list2cmdline(args))
-        self.assertEqual(result.stdout.splitlines(), expected)
+        self.assertEqual(lines, expected)
+
+    def test_temporary_absence_of_foreground_and_a_real_window_switch(self):
+        lines = self.run_helper(r"""
+Add-Type -Namespace CcmuxJump -Name Desktop -MemberDefinition @'
+public static int First, Next;
+public static System.IntPtr GetForegroundWindow() {
+    int result = First;
+    First = Next;
+    return (System.IntPtr)result;
+}
+'@
+$script:windowHandle = [IntPtr]16
+[CcmuxJump.Desktop]::First = 0
+[CcmuxJump.Desktop]::Next = 16
+Assert-Foreground 'before select'
+[CcmuxJump.Desktop]::First = 32
+try { Assert-Foreground 'before select' } catch { $_.Exception.Message }
+
+$script:expected = 'A'
+$a = @{ Key = 'A'; Pattern = @{ Current = @{ IsSelected = $true } } }
+$b = @{ Key = 'B'; Pattern = [pscustomobject]@{ Current = @{ IsSelected = $false } } }
+$b.Pattern | Add-Member -MemberType ScriptMethod -Name Select -Value {
+    $this.Current.IsSelected = $true
+    [CcmuxJump.Desktop]::First = 32
+}
+function Get-Tabs { $a; $b }
+$null = Invoke-TabCommand @{ op = 'select'; tab = 'B' }
+if ($script:expected -ne 'B') { throw 'Did not confirm B after activation.' }
+""")
+        self.assertEqual(len(lines), 1)
+        self.assertIn("before select", lines[0])
+        self.assertIn("0x20", lines[0])
+
+    def test_open_confirms_the_new_tab_only_in_the_original_foreground_window(self):
+        lines = self.run_helper(". ./tests/windows_terminal/open_tab.ps1")
+        self.assertEqual(lines, ["C", "refused other window"])
