@@ -134,7 +134,7 @@ wt.exe -w $target new-tab powershell.exe -NoProfile -File $helper -Distro $distr
   Linux/macOS のネイティブ端末、SSH、入れ子の tmux、異なる WSL ディストリビューション間の移動は対象外です。
 - ccmux と同じ tmux サーバーで使ってください。ペインIDはサーバーごとに異なります。
 - 同じ tmux セッションを複数のタブで開いている場合、window/pane の選択は通常どおり共有されます。
-- 実機検証は1つの WezTerm ウィンドウ内のタブ移動で実施しています。別ウィンドウを前面に出す動作は未検証です。
+- WezTerm と Windows Terminal の両方で、同じウィンドウ内のタブ移動を実機で確認しました。Windows Terminal と WSL の Arch Linux では、未接続のセッションを新しいタブで開き、2回目はそのタブを再利用できました。一覧から別タブのペインを選んだ後も、移動元の tmux 接続は維持されました。
 - `unknown event: every` が出る場合は fzf を 0.73.0 以上へ更新してください。
 - 一覧が空なら、まず `ccmux show --json` を確認してください。tmux ペインIDのある項目だけを表示します。
 - タブ特定に失敗する場合は、WSL Interop が有効であることを確認し、WezTerm のタブから tmux に再接続してください。

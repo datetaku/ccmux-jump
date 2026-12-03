@@ -159,8 +159,9 @@ socket and target session. No terminal keystrokes or title changes are used.
 - Use the same tmux server as ccmux. Pane IDs such as `%3` are server-local.
 - Multiple clients attached to the same tmux session share its window/pane
   selection, as usual. Selecting a target pane can therefore affect those clients.
-- Multi-window foreground activation has not been verified; the tested workflow
-  uses tabs in one WezTerm window.
+- Live tests cover tab jumps within a single window in both WezTerm and Windows Terminal.
+  On Windows Terminal with Arch Linux on WSL, the helper opened and reused a tab for a detached session.
+  Selecting a pane in another tab through the picker kept the source tmux client attached.
 - `unknown event: every` means fzf is too old. Install fzf 0.73.0 or newer.
 - If the list is empty, first check `ccmux show --json`. Only entries with a
   tmux pane ID are listed. Start or repair ccmux using its own documentation.
