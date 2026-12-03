@@ -141,8 +141,16 @@ def main():
         raise RuntimeError("The Windows helper did not start.")
     if action == "jump":
         tty, pane = args
-        subprocess.run([sys.executable, "-B", str(root / "ccmux-jump"), "--client-tty", tty,
-                        "--jump", jump.valid_pane(pane)], check=True, timeout=30)
+        pane = jump.valid_pane(pane)
+        attached = int(jump.tmux("display-message", "-p", "-t", pane, "#{session_attached}"))
+        phase = "reuse existing tab" if attached else "open new tab"
+        result = subprocess.run([sys.executable, "-B", str(root / "ccmux-jump"), "--client-tty", tty,
+                                 "--jump", pane], capture_output=True, text=True, timeout=30)
+        if result.returncode:
+            reason = result.stderr.strip() or f"exit {result.returncode}"
+            message = f"{phase} for {pane} failed: {reason}"
+            (root / "jump-error.txt").write_text(message + "\n")
+            raise RuntimeError(message)
         return True
     if action == "exercise-picker":
         tty, session, pane = args
@@ -171,6 +179,9 @@ def main():
         return commit(*args)
     if action == "finish" and args[0] in ("PASS", "FAIL"):
         receipt = root / "result.txt"
+        error = root / "jump-error.txt"
+        if args[0] == "FAIL" and error.is_file():
+            args = ["FAIL", error.read_text().strip()]
         receipt.write_text(" ".join(args) + "\n")
         if args[0] == "FAIL" and socket.exists():
             jump.tmux("kill-server")
