@@ -49,7 +49,7 @@ the value of `tty` in a tmux pane. This bypasses fzf and ccmux listing only.
 
 ## Windows Terminal/WSL integration trial
 
-The trial opens ordinary WSL tabs A and B with the same title and leaves C detached on a private tmux server. It uses the real Windows helper, the normal picker binding and real pane previews. Only the agent list is fixed. The test helper and tmux server are isolated from your running setup.
+The trial opens ordinary WSL tabs A and B with the same title and leaves C detached on a private tmux server. It registers A's window handle and its unique Windows Terminal name with the real Windows helper. C must open in that window while the controller runs in a separate window. The trial uses the normal picker binding and real pane previews. Only the agent list is fixed. The test helper and tmux server are isolated from your running setup.
 
 1. In **Windows PowerShell or PowerShell on Windows**, set the distribution, Linux username and absolute WSL checkout path. Copy the controller to a local file and run it under the current execution policy.
 

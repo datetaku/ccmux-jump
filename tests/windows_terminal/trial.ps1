@@ -9,6 +9,7 @@ $label = "ccmux-test-$runId"
 $driver = "$Repo/tests/windows_terminal/trial.py"
 $bindings = @{}
 $script:window = $null
+$script:windowHandle = [IntPtr]::Zero
 
 Add-Type -AssemblyName @('UIAutomationClient', 'UIAutomationTypes')
 if (-not ('CcmuxIntegration.Window' -as [type])) {
@@ -63,7 +64,10 @@ function Open-TestTab($session, [string[]]$command) {
             $new = @($tabs | Where-Object { $_.Key -notin $known })
             $present = @($tabs | ForEach-Object { $_.Key } | Sort-Object -Unique)
             if ($present.Count -eq $known.Count + 1 -and $new.Count -eq 1) {
-                $script:window = $root
+                if (!$script:window) {
+                    $script:window = $root
+                    $script:windowHandle = $hwnd
+                }
                 $bindings[$client.id] = $new[0].Key
                 return $client.id
             }
@@ -89,13 +93,12 @@ $localHelper = Join-Path $env:TEMP ("ccmux-helper-$runId.ps1")
 try {
     $sourceHelper = "\\wsl.localhost\$Distro" + $Repo.Replace('/', '\') + '\windows-terminal.ps1'
     Copy-Item -LiteralPath $sourceHelper -Destination $localHelper -ErrorAction Stop
-    $job = Start-Job -ScriptBlock {
-        param($scriptPath, $distribution, $linuxUser, $entry)
-        & $scriptPath -Distro $distribution -User $linuxUser -JumpPath $entry
-    } -ArgumentList $localHelper, $Distro, $User, $fixture.entry
-    $null = Invoke-Trial ready
-
     $a = Open-TestTab $fixture.A.session $fixture.A.attach
+    $job = Start-Job -ScriptBlock {
+        param($scriptPath, $distribution, $linuxUser, $entry, $targetWindow, $handle)
+        & $scriptPath -Distro $distribution -User $linuxUser -JumpPath $entry -TargetWindow $targetWindow -TargetWindowHandle ([IntPtr]$handle)
+    } -ArgumentList $localHelper, $Distro, $User, $fixture.entry, $label, $script:windowHandle.ToInt64()
+    $null = Invoke-Trial ready
     $b = Open-TestTab $fixture.B.session $fixture.B.attach
     $source = Invoke-Trial client $fixture.A.session
     Select-BoundTab $a

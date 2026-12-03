@@ -92,7 +92,7 @@ No WezTerm reload is needed. To update, pull this repository and repeat the
 
 Use the same tmux binding above. Add `set -s focus-events on` to `~/.tmux.conf`, reload it, and reattach existing Windows Terminal clients so that tmux receives tab focus changes. The picker identifies the terminal from the client that opened it.
 
-From PowerShell **on Windows**, copy the Windows helper to a local file and start it. Set the distribution, Linux username and WSL checkout path first.
+From PowerShell **on Windows**, set the distribution, Linux username and WSL checkout path. This example opens the helper in a Windows Terminal window named `ccmux`. Use your WSL tabs in that window.
 
 ```powershell
 $distro = 'ArchLinux'
@@ -102,10 +102,13 @@ $src = "\\wsl.localhost\$distro" + $repo.Replace('/', '\') + '\windows-terminal.
 $helper = Join-Path $env:LOCALAPPDATA 'ccmux-jump\windows-terminal.ps1'
 New-Item -ItemType Directory -Force -Path (Split-Path $helper) | Out-Null
 Copy-Item -LiteralPath $src -Destination $helper -ErrorAction Stop
-& $helper -Distro $distro -User $user
+$target = 'ccmux'
+wt.exe -w $target new-tab powershell.exe -NoProfile -File $helper -Distro $distro -User $user -TargetWindow $target
 ```
 
-Keep that PowerShell open while using the picker. For later runs, start the local helper with the same `-Distro` and `-User`. Closing it stops the helper. Repeat the copy and restart it when updating. The helper opens a pipe into WSL. Python, tmux, fzf, and the agent list run in WSL.
+To use a window you already have open, find its positive ID with **Identify window** in the command palette. In a PowerShell tab of that window, run `& $helper -Distro $distro -User $user -TargetWindow 3`, replacing `3` with the displayed ID. You can omit `-TargetWindow` if you only jump to existing tabs.
+
+Leave the helper tab open. If you rename or reopen the registered window, restart the helper with its current name or ID. Repeat the copy when updating. The helper opens a pipe into WSL. Python, tmux, fzf, and the agent list run in WSL.
 
 ## Use
 
@@ -148,7 +151,7 @@ calls `tmux switch-client` or `detach-client`. For a detached target, it starts
 `wsl.exe` in a new tab and attaches the same distribution/user to the same tmux
 socket and target session. No terminal keystrokes or title changes are used.
 
-**Windows Terminal.** Within the foreground window, the helper selects candidate tabs through Windows UI Automation and checks which tmux client gains focus. On the first lookup you may briefly see other tabs. A cached tab ID speeds up later jumps and is verified again after a reorder. Tab titles are preserved. If the target has no Windows Terminal client, the helper opens a WSL tab and checks the new attachment before selecting the agent pane.
+**Windows Terminal.** Within the foreground window, the helper selects candidate tabs through Windows UI Automation and checks which tmux client gains focus. On the first lookup you may briefly see other tabs. A cached tab ID speeds up later jumps and is verified again after a reorder. Tab titles are preserved. If the target has no Windows Terminal client, the picker must be in the window registered with `-TargetWindow`. The helper opens a WSL tab there and checks the new attachment before selecting the agent pane.
 
 ## Scope and troubleshooting
 
